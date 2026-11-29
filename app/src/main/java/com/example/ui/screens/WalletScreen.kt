@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,10 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Verified
@@ -61,10 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -74,7 +67,6 @@ import com.example.model.UiState
 import com.example.model.Wallet
 import com.example.model.WalletConfig
 import com.example.model.WalletTransaction
-import com.example.ui.components.SpiderArtworkImage
 import com.example.ui.components.SpiderBackTopBar
 import com.example.ui.components.SpiderEmptyState
 import com.example.ui.components.SpiderSectionTitle
@@ -96,6 +88,7 @@ import com.example.ui.theme.WalletPurpleAccent
 import com.example.ui.theme.WalletPurpleEnd
 import com.example.ui.theme.WalletPurpleMid
 import com.example.ui.theme.WalletPurpleStart
+import kotlinx.coroutines.flow.Flow
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -106,7 +99,10 @@ fun WalletScreen(
     transactionsState: UiState<List<WalletTransaction>>,
     paymentOrders: List<PaymentOrder>,
     payoutRequests: List<PayoutRequest>,
-    onSubmitDeposit: (Double, String, (Boolean, String?) -> Unit) -> Unit,
+    onCreateDepositOrder: (String, Double, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
+    onObserveDepositOrder: (String) -> Flow<PaymentOrder?>,
+    onVerifyDepositOrder: (String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
+    onAttachUtr: (String, String, (Boolean, String?, String?) -> Unit) -> Unit,
     onSubmitWithdrawal: (Double, String, String, (Boolean, String?) -> Unit) -> Unit,
     onRefreshWallet: () -> Unit = {},
     onBack: () -> Unit
@@ -433,15 +429,14 @@ fun WalletScreen(
     }
 
     if (showAddCoinsDialog) {
-        AddCoinsDialog(
+        AddCoinsCheckoutDialog(
             walletConfig = walletConfig,
-            onDismiss = { showAddCoinsDialog = false },
-            onSubmit = { amount, refId, done ->
-                onSubmitDeposit(amount, refId) { ok, err ->
-                    done(ok, err)
-                    if (ok) showAddCoinsDialog = false
-                }
-            }
+            onCreateOrder = onCreateDepositOrder,
+            onObserveOrder = onObserveDepositOrder,
+            onVerifyOrder = onVerifyDepositOrder,
+            onAttachUtr = onAttachUtr,
+            onRefreshWallet = onRefreshWallet,
+            onDismiss = { showAddCoinsDialog = false }
         )
     }
 
@@ -488,189 +483,6 @@ private fun WalletBucketCard(
             Text(hint, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.65f))
         }
     }
-}
-
-@Composable
-private fun AddCoinsDialog(
-    walletConfig: WalletConfig,
-    onDismiss: () -> Unit,
-    onSubmit: (Double, String, (Boolean, String?) -> Unit) -> Unit
-) {
-    val clipboard = LocalClipboardManager.current
-    var amountText by remember { mutableStateOf("50") }
-    var refId by remember { mutableStateOf("") }
-    var submitting by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-
-    val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
-    val validAmount = parsedAmount in 1.0..100000.0
-    val fc = walletFieldColors()
-
-    AlertDialog(
-        onDismissRequest = { if (!submitting) onDismiss() },
-        containerColor = SpiderCardDark,
-        title = {
-            Column {
-                Text("Add Coins", color = TextPrimary, style = MaterialTheme.typography.titleLarge)
-                Text("50 Coins = ₹50  (1 Coin = ₹1)", color = SpiderGold, style = MaterialTheme.typography.labelMedium)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // QR Section
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SpiderSurfaceElevated,
-                    border = BorderStroke(1.dp, SpiderCardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (walletConfig.qrImageUrl.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
-                                modifier = Modifier.size(180.dp)
-                            ) {
-                                SpiderArtworkImage(
-                                    imageUrl = walletConfig.qrImageUrl,
-                                    presetKey = "logo",
-                                    contentDescription = "Admin Payment QR Code",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize().padding(8.dp)
-                                )
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.QrCode2,
-                                contentDescription = null,
-                                tint = SpiderGold,
-                                modifier = Modifier.size(48.dp)
-                            )
-                            Text(
-                                "Payment QR is being configured by Admin.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SpiderAmber
-                            )
-                        }
-
-                        if (walletConfig.upiId.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "UPI ID: ${walletConfig.upiId}",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SpiderEmerald
-                                )
-                                IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(walletConfig.upiId)) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, "Copy UPI ID", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                        Text(
-                            walletConfig.instructions.ifBlank { "Pay any amount via QR and submit your UTR / Transaction Reference ID." },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-
-                // Quick Pick Amount Chips + Custom Input
-                Text("Choose Amount (Coins / ₹)", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(50, 100, 250, 500, 1000).forEach { preset ->
-                        FilterChip(
-                            selected = parsedAmount.toInt() == preset,
-                            onClick = { amountText = preset.toString(); errorText = null },
-                            label = { Text("$preset (₹$preset)", style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = SpiderRed,
-                                selectedLabelColor = Color.White,
-                                containerColor = SpiderSurfaceElevated,
-                                labelColor = TextSecondary
-                            )
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = {
-                        amountText = it.filter { ch -> ch.isDigit() }
-                        errorText = null
-                    },
-                    label = { Text("Enter Amount you want to pay (Coins = ₹)") },
-                    leadingIcon = { Icon(Icons.Filled.CurrencyRupee, null, tint = SpiderGold) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    colors = fc,
-                    modifier = Modifier.fillMaxWidth().testTag("custom_deposit_amount_input")
-                )
-
-                if (validAmount) {
-                    Text(
-                        "Pay ₹${parsedAmount.toInt()} -> Receive ${parsedAmount.toInt()} Deposit Coins (50 Coins = ₹50)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = SpiderEmerald
-                    )
-                }
-
-                OutlinedTextField(
-                    value = refId,
-                    onValueChange = { refId = it; errorText = null },
-                    label = { Text("UTR / Transaction Ref ID*") },
-                    singleLine = true,
-                    colors = fc,
-                    modifier = Modifier.fillMaxWidth().testTag("deposit_utr_input")
-                )
-
-                errorText?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = SpiderRedBright)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    submitting = true
-                    errorText = null
-                    onSubmit(parsedAmount, refId) { ok, err ->
-                        submitting = false
-                        if (!ok) errorText = err ?: "Deposit submission failed"
-                    }
-                },
-                enabled = !submitting && validAmount && refId.trim().length >= 4,
-                colors = ButtonDefaults.buttonColors(containerColor = SpiderRed),
-                modifier = Modifier.testTag("submit_deposit_button")
-            ) {
-                if (submitting) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                } else {
-                    Text("Submit Deposit")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !submitting) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
 }
 
 @Composable

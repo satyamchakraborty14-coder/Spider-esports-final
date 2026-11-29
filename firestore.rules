@@ -798,8 +798,23 @@ service cloud.firestore {
           (!('reviewedBy' in incoming()) || incoming().reviewedBy == '')
         )
       );
-      allow update: if isAdmin() && isValidId(paymentId) && isValidPayment(incoming()) &&
-                       incoming().createdAt == existing().createdAt;
+      allow update: if isValidId(paymentId) && isValidPayment(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           isSignedIn() &&
+                           isNotRestrictedUser() &&
+                           existing().userId == request.auth.uid &&
+                           existing().status == 'PENDING' &&
+                           incoming().status == 'PENDING' &&
+                           incoming().userId == existing().userId &&
+                           incoming().coinAmount == existing().coinAmount &&
+                           incoming().get('rupeeAmount', existing().coinAmount) == existing().get('rupeeAmount', existing().coinAmount) &&
+                           incoming().packageName == existing().packageName &&
+                           incoming().gateway == existing().gateway &&
+                           incoming().get('reviewedBy', '') == existing().get('reviewedBy', '') &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['referenceId', 'updatedAt'])
+                         )
+                       );
       allow delete: if false;
     }
 

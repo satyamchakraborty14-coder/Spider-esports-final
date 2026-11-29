@@ -520,7 +520,10 @@ private fun SpiderAppShell(currentUserId: String) {
                                 transactionsState = transactionsState,
                                 paymentOrders = paymentOrders,
                                 payoutRequests = payoutRequests,
-                                onSubmitDeposit = mainViewModel::submitDepositRequest,
+                                onCreateDepositOrder = mainViewModel::createDepositCheckoutOrder,
+                                onObserveDepositOrder = mainViewModel::observeDepositOrder,
+                                onVerifyDepositOrder = mainViewModel::verifyDepositOrder,
+                                onAttachUtr = mainViewModel::attachUtrToDepositOrder,
                                 onSubmitWithdrawal = mainViewModel::submitWithdrawalRequest,
                                 onRefreshWallet = mainViewModel::refreshWallet,
                                 onBack = { navigateTopTab(BottomNavTab.PLAY) }

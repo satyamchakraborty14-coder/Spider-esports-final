@@ -758,6 +758,107 @@ class SpiderUserRepository(
         }
     }
 
+    suspend fun createDepositCheckoutOrder(
+        orderId: String,
+        coinAmount: Double
+    ): Result<PaymentOrder> {
+        val cleanOrderId = orderId.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "").take(80)
+        val docRef = db.collection("payments").document(cleanOrderId)
+        return try {
+            val uid = requireUserId()
+            require(cleanOrderId.length in 4..80) { "Invalid payment order reference." }
+            val cleanAmount = SpiderWalletUtil.roundCoins(coinAmount)
+            require(cleanAmount in 1.0..100000.0) { "Enter a valid amount between ₹1 and ₹1,00,000." }
+            val userSnap = db.collection("users").document(uid).get().await()
+            val status = userSnap.getString("status") ?: "ACTIVE"
+            if (status != "ACTIVE") {
+                throw IllegalStateException("Your account is $status and cannot submit deposit requests.")
+            }
+            val pkgName = "Wallet Top-up ${cleanAmount.toInt()} Coins".take(60)
+            val now = FieldValue.serverTimestamp()
+            val payload = mapOf(
+                "userId" to uid,
+                "packageName" to pkgName,
+                "coinAmount" to cleanAmount,
+                "rupeeAmount" to cleanAmount,
+                "gateway" to "UPI_QR",
+                "referenceId" to cleanOrderId,
+                "reviewedBy" to "",
+                "status" to "PENDING",
+                "createdAt" to now,
+                "updatedAt" to now
+            )
+            docRef.set(payload).await()
+            Result.success(
+                PaymentOrder(
+                    id = cleanOrderId,
+                    userId = uid,
+                    packageName = pkgName,
+                    coinAmount = cleanAmount,
+                    rupeeAmount = cleanAmount,
+                    gateway = "UPI_QR",
+                    referenceId = cleanOrderId,
+                    reviewedBy = "",
+                    status = "PENDING"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observePaymentOrder(userId: String, orderId: String): Flow<PaymentOrder?> =
+        db.collection("payments").document(orderId)
+            .snapshots()
+            .map { snap ->
+                snap.toObject(PaymentOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .retryTransientFirestoreErrors("SpiderUserRepo") { auth.currentUser?.uid == userId }
+            .catch { error ->
+                logStreamError(error, OperationType.GET, "payments/$orderId", userId)
+                throw error
+            }
+
+    suspend fun verifyPaymentOrderFromServer(orderId: String): Result<PaymentOrder?> {
+        val path = "payments/$orderId"
+        return try {
+            requireUserId()
+            val snap = db.collection("payments").document(orderId).get(Source.SERVER).await()
+            val order = snap.toObject(PaymentOrder::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(order)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun attachUtrToDepositOrder(orderId: String, utrInput: String): Result<String> {
+        val path = "payments/$orderId"
+        return try {
+            requireUserId()
+            val cleanUtr = utrInput.trim()
+            require(cleanUtr.length >= 4) { "Enter a valid UTR / Transaction Reference ID (min 4 characters)." }
+            val combinedRef = SpiderPaymentQrUtil.formatCombinedReference(cleanUtr, orderId)
+            db.collection("payments").document(orderId).update(
+                mapOf(
+                    "referenceId" to combinedRef,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(combinedRef)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitWithdrawalRequest(
         coinAmount: Double,
         destinationType: String,

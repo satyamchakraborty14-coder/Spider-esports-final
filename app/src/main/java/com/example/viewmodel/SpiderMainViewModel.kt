@@ -499,6 +499,71 @@ class SpiderMainViewModel(
         }
     }
 
+    fun createDepositCheckoutOrder(
+        orderId: String,
+        coinAmount: Double,
+        onDone: (Boolean, PaymentOrder?, String?) -> Unit
+    ) {
+        val profile = (userProfile.value as? UiState.Success)?.data
+        if (profile?.status == "SUSPENDED" || profile?.status == "BANNED") {
+            val msg = "Account is ${profile.status.lowercase()}. Deposits are disabled."
+            _actionBanner.value = false to msg
+            onDone(false, null, msg)
+            return
+        }
+        viewModelScope.launch {
+            val res = userRepo.createDepositCheckoutOrder(orderId, coinAmount)
+            res.onSuccess { order ->
+                onDone(true, order, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to create payment order"
+                _actionBanner.value = false to msg
+                onDone(false, null, msg)
+            }
+        }
+    }
+
+    fun observeDepositOrder(orderId: String): Flow<PaymentOrder?> =
+        userRepo.observePaymentOrder(currentUserId, orderId)
+            .catch { error ->
+                val fe = extractFirestoreErrorOrRethrow(error)
+                Log.w(TAG, "Payment order $orderId stream error", fe)
+            }
+
+    fun verifyDepositOrder(
+        orderId: String,
+        onDone: (Boolean, PaymentOrder?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = userRepo.verifyPaymentOrderFromServer(orderId)
+            res.onSuccess { order ->
+                if (order?.status == "APPROVED" || order?.status == "VERIFIED") {
+                    refreshWallet()
+                    _actionBanner.value = true to "Payment verified! +${order.coinAmount.toInt()} Coins added to your Wallet."
+                }
+                onDone(true, order, null)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to verify payment status from server."
+                onDone(false, null, msg)
+            }
+        }
+    }
+
+    fun attachUtrToDepositOrder(
+        orderId: String,
+        utr: String,
+        onDone: (Boolean, String?, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = userRepo.attachUtrToDepositOrder(orderId, utr)
+            res.onSuccess { combinedRef ->
+                onDone(true, combinedRef, null)
+            }.onFailure { err ->
+                onDone(false, null, err.localizedMessage ?: "Unable to save Bank UTR.")
+            }
+        }
+    }
+
     fun submitWithdrawalRequest(
         coinAmount: Double,
         destinationType: String,

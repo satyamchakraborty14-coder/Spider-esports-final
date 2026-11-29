@@ -827,4 +827,60 @@ test("Support config announcement allows admin to upload custom whatsappBannerUr
   );
 });
 
+test("Deposit payment checkout order allows user to create PENDING order & attach UTR, blocks self-approval or amount tampering", async () => {
+  await seedUserAndTournament({ entryFee: 0, seedWallet: false });
+  const aliceDb = dbForUser(ALICE_UID, "alice@gmail.com");
+  const adminDb = dbForUser("admin_uid_1", "satyamchakraborty14@gmail.com");
+  const now = new Date(Date.now() - 2000);
+  const orderId = "SPDR_1732800000_9A2B1";
+
+  // Create PENDING order with exact amount
+  await assertSucceeds(
+    aliceDb.collection("payments").doc(orderId).set({
+      userId: ALICE_UID,
+      packageName: "Wallet Top-up 50 Coins",
+      coinAmount: 50,
+      rupeeAmount: 50,
+      gateway: "UPI_QR",
+      referenceId: orderId,
+      reviewedBy: "",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // User CAN attach Bank UTR (updating only referenceId & updatedAt) while PENDING
+  await assertSucceeds(
+    aliceDb.collection("payments").doc(orderId).update({
+      referenceId: `UTR:432198765432 | ${orderId}`,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // User CANNOT self-approve or alter coinAmount
+  await assertFails(
+    aliceDb.collection("payments").doc(orderId).update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("payments").doc(orderId).update({
+      coinAmount: 5000,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Admin CAN approve
+  await assertSucceeds(
+    adminDb.collection("payments").doc(orderId).update({
+      status: "APPROVED",
+      reviewedBy: "satyamchakraborty14@gmail.com",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+
 
