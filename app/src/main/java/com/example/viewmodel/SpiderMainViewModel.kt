@@ -502,6 +502,7 @@ class SpiderMainViewModel(
     fun createDepositCheckoutOrder(
         orderId: String,
         coinAmount: Double,
+        utrInput: String,
         onDone: (Boolean, PaymentOrder?, String?) -> Unit
     ) {
         val profile = (userProfile.value as? UiState.Success)?.data
@@ -512,11 +513,11 @@ class SpiderMainViewModel(
             return
         }
         viewModelScope.launch {
-            val res = userRepo.createDepositCheckoutOrder(orderId, coinAmount)
+            val res = userRepo.createDepositCheckoutOrder(orderId, coinAmount, utrInput)
             res.onSuccess { order ->
                 onDone(true, order, null)
             }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Unable to create payment order"
+                val msg = err.localizedMessage ?: "Unable to submit payment order"
                 _actionBanner.value = false to msg
                 onDone(false, null, msg)
             }

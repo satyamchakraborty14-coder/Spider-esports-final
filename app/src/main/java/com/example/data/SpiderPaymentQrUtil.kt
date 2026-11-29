@@ -103,4 +103,42 @@ object SpiderPaymentQrUtil {
 
     private fun encodeQueryValue(raw: String): String =
         URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
+
+    data class UpiIntentResult(
+        val status: String,
+        val txnId: String = "",
+        val approvalRefNo: String = "",
+        val txnRef: String = ""
+    ) {
+        val bestReference: String
+            get() = approvalRefNo.ifBlank { txnId }.ifBlank { txnRef }
+    }
+
+    fun parseUpiActivityResponse(rawResponse: String?): UpiIntentResult {
+        if (rawResponse.isNullOrBlank()) {
+            return UpiIntentResult(status = "CANCELLED")
+        }
+        val params = mutableMapOf<String, String>()
+        rawResponse.split("&").forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx > 0) {
+                val key = pair.substring(0, idx).trim().lowercase(Locale.US)
+                val value = pair.substring(idx + 1).trim()
+                params[key] = value
+            }
+        }
+        val rawStatus = params["status"].orEmpty().uppercase(Locale.US)
+        val normalizedStatus = when {
+            rawStatus == "SUCCESS" -> "SUCCESS"
+            rawStatus == "SUBMITTED" || rawStatus == "PENDING" -> "SUBMITTED"
+            rawStatus == "FAILURE" || rawStatus == "FAILED" -> "FAILURE"
+            else -> "CANCELLED"
+        }
+        return UpiIntentResult(
+            status = normalizedStatus,
+            txnId = params["txnid"].orEmpty(),
+            approvalRefNo = params["approvalrefno"].orEmpty(),
+            txnRef = params["txnref"].orEmpty()
+        )
+    }
 }

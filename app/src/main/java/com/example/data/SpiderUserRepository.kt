@@ -760,13 +760,16 @@ class SpiderUserRepository(
 
     suspend fun createDepositCheckoutOrder(
         orderId: String,
-        coinAmount: Double
+        coinAmount: Double,
+        utrInput: String
     ): Result<PaymentOrder> {
         val cleanOrderId = orderId.trim().replace(Regex("[^A-Za-z0-9_\\-]"), "").take(80)
         val docRef = db.collection("payments").document(cleanOrderId)
         return try {
             val uid = requireUserId()
             require(cleanOrderId.length in 4..80) { "Invalid payment order reference." }
+            val cleanUtr = utrInput.trim().replace(Regex("\\s+"), " ")
+            require(cleanUtr.length >= 6) { "Enter a valid Bank UTR / UPI Transaction ID (min 6 characters)." }
             val cleanAmount = SpiderWalletUtil.roundCoins(coinAmount)
             require(cleanAmount in 1.0..100000.0) { "Enter a valid amount between ₹1 and ₹1,00,000." }
             val userSnap = db.collection("users").document(uid).get().await()
@@ -775,6 +778,7 @@ class SpiderUserRepository(
                 throw IllegalStateException("Your account is $status and cannot submit deposit requests.")
             }
             val pkgName = "Wallet Top-up ${cleanAmount.toInt()} Coins".take(60)
+            val combinedRef = SpiderPaymentQrUtil.formatCombinedReference(cleanUtr, cleanOrderId)
             val now = FieldValue.serverTimestamp()
             val payload = mapOf(
                 "userId" to uid,
@@ -782,7 +786,7 @@ class SpiderUserRepository(
                 "coinAmount" to cleanAmount,
                 "rupeeAmount" to cleanAmount,
                 "gateway" to "UPI_QR",
-                "referenceId" to cleanOrderId,
+                "referenceId" to combinedRef,
                 "reviewedBy" to "",
                 "status" to "PENDING",
                 "createdAt" to now,
@@ -797,7 +801,7 @@ class SpiderUserRepository(
                     coinAmount = cleanAmount,
                     rupeeAmount = cleanAmount,
                     gateway = "UPI_QR",
-                    referenceId = cleanOrderId,
+                    referenceId = combinedRef,
                     reviewedBy = "",
                     status = "PENDING"
                 )

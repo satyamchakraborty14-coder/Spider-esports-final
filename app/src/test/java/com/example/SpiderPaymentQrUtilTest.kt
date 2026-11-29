@@ -74,4 +74,30 @@ class SpiderPaymentQrUtilTest {
         val hasLight = pixels.any { it == 0xFFFFFFFF.toInt() }
         assertTrue(hasDark && hasLight)
     }
+
+    @Test
+    fun `parseUpiActivityResponse extracts status and reference cleanly`() {
+        val success = SpiderPaymentQrUtil.parseUpiActivityResponse(
+            "txnId=TXN998877&responseCode=00&Status=SUCCESS&txnRef=SPDR_123&ApprovalRefNo=412345678901"
+        )
+        assertEquals("SUCCESS", success.status)
+        assertEquals("412345678901", success.bestReference)
+
+        val successFallback = SpiderPaymentQrUtil.parseUpiActivityResponse(
+            "txnId=UPI123456789&Status=success&txnRef=SPDR_123"
+        )
+        assertEquals("SUCCESS", successFallback.status)
+        assertEquals("UPI123456789", successFallback.bestReference)
+
+        val submitted = SpiderPaymentQrUtil.parseUpiActivityResponse("Status=SUBMITTED&txnId=T123456")
+        assertEquals("SUBMITTED", submitted.status)
+        assertEquals("T123456", submitted.bestReference)
+
+        val failure = SpiderPaymentQrUtil.parseUpiActivityResponse("Status=FAILURE&responseCode=ZM")
+        assertEquals("FAILURE", failure.status)
+
+        assertEquals("CANCELLED", SpiderPaymentQrUtil.parseUpiActivityResponse(null).status)
+        assertEquals("CANCELLED", SpiderPaymentQrUtil.parseUpiActivityResponse("   ").status)
+        assertEquals("CANCELLED", SpiderPaymentQrUtil.parseUpiActivityResponse("Status=CANCELLED").status)
+    }
 }

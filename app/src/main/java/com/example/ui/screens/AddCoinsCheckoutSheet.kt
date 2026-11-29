@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -90,6 +93,7 @@ import com.example.ui.components.SpiderArtworkImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
 private enum class AddCoinsStep {
@@ -124,7 +128,7 @@ private val PayBlueText = Color(0xFF0369A1)
 @Composable
 fun AddCoinsCheckoutDialog(
     walletConfig: WalletConfig,
-    onCreateOrder: (String, Double, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
+    onCreateOrder: (String, Double, String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onObserveOrder: (String) -> Flow<PaymentOrder?>,
     onVerifyOrder: (String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onAttachUtr: (String, String, (Boolean, String?, String?) -> Unit) -> Unit,
@@ -133,7 +137,6 @@ fun AddCoinsCheckoutDialog(
 ) {
     var step by remember { mutableStateOf(AddCoinsStep.ENTER_AMOUNT) }
     var amountText by remember { mutableStateOf("50") }
-    var creatingOrder by remember { mutableStateOf(false) }
     var createError by remember { mutableStateOf<String?>(null) }
 
     var activeOrderId by remember { mutableStateOf("") }
@@ -141,51 +144,35 @@ fun AddCoinsCheckoutDialog(
     var sessionSeed by remember { mutableIntStateOf(0) }
 
     Dialog(
-        onDismissRequest = {
-            if (!creatingOrder) onDismiss()
-        },
+        onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
         BackHandler {
-            if (!creatingOrder) {
-                if (step == AddCoinsStep.CHECKOUT_QR) {
-                    step = AddCoinsStep.ENTER_AMOUNT
-                } else {
-                    onDismiss()
-                }
+            if (step == AddCoinsStep.CHECKOUT_QR) {
+                step = AddCoinsStep.ENTER_AMOUNT
+            } else {
+                onDismiss()
             }
         }
 
         if (step == AddCoinsStep.ENTER_AMOUNT) {
             EnterAmountStep(
                 amountText = amountText,
-                creatingOrder = creatingOrder,
                 errorText = createError,
                 onAmountChange = { updated ->
                     amountText = updated
                     createError = null
                 },
-                onBack = {
-                    if (!creatingOrder) onDismiss()
-                },
+                onBack = onDismiss,
                 onProceedToPay = { amount ->
-                    creatingOrder = true
                     createError = null
-                    val newOrderRef = SpiderPaymentQrUtil.generateOrderRef()
-                    onCreateOrder(newOrderRef, amount) { ok, _, err ->
-                        creatingOrder = false
-                        if (ok) {
-                            activeOrderId = newOrderRef
-                            activeAmount = amount
-                            sessionSeed++
-                            step = AddCoinsStep.CHECKOUT_QR
-                        } else {
-                            createError = err ?: "Unable to start payment order. Try again."
-                        }
-                    }
+                    activeOrderId = SpiderPaymentQrUtil.generateOrderRef()
+                    activeAmount = amount
+                    sessionSeed++
+                    step = AddCoinsStep.CHECKOUT_QR
                 }
             )
         } else {
@@ -194,25 +181,14 @@ fun AddCoinsCheckoutDialog(
                 amount = activeAmount,
                 sessionSeed = sessionSeed,
                 walletConfig = walletConfig,
+                onCreateOrder = onCreateOrder,
                 onObserveOrder = onObserveOrder,
                 onVerifyOrder = onVerifyOrder,
                 onAttachUtr = onAttachUtr,
                 onRefreshWallet = onRefreshWallet,
                 onRegenerateOrder = {
-                    if (!creatingOrder) {
-                        creatingOrder = true
-                        val refreshedOrderId = SpiderPaymentQrUtil.generateOrderRef()
-                        onCreateOrder(refreshedOrderId, activeAmount) { ok, _, err ->
-                            creatingOrder = false
-                            if (ok) {
-                                activeOrderId = refreshedOrderId
-                                sessionSeed++
-                            } else {
-                                createError = err
-                                step = AddCoinsStep.ENTER_AMOUNT
-                            }
-                        }
-                    }
+                    activeOrderId = SpiderPaymentQrUtil.generateOrderRef()
+                    sessionSeed++
                 },
                 onBack = { step = AddCoinsStep.ENTER_AMOUNT },
                 onCloseDone = onDismiss
@@ -225,7 +201,6 @@ fun AddCoinsCheckoutDialog(
 @Composable
 private fun EnterAmountStep(
     amountText: String,
-    creatingOrder: Boolean,
     errorText: String?,
     onAmountChange: (String) -> Unit,
     onBack: () -> Unit,
@@ -251,7 +226,6 @@ private fun EnterAmountStep(
         ) {
             IconButton(
                 onClick = onBack,
-                enabled = !creatingOrder,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("add_coins_back_button")
@@ -390,7 +364,7 @@ private fun EnterAmountStep(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable(enabled = !creatingOrder) {
+                                    .clickable {
                                         onAmountChange(preset.toString())
                                     }
                                     .testTag("quick_add_chip_$preset")
@@ -425,7 +399,7 @@ private fun EnterAmountStep(
 
                 Button(
                     onClick = { onProceedToPay(parsedAmount) },
-                    enabled = !creatingOrder && isValidAmount,
+                    enabled = isValidAmount,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PayBlue,
                         contentColor = Color.White,
@@ -438,20 +412,12 @@ private fun EnterAmountStep(
                         .height(52.dp)
                         .testTag("proceed_to_pay_button")
                 ) {
-                    if (creatingOrder) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(
-                            text = "PROCEED TO PAY",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp
-                        )
-                    }
+                    Text(
+                        text = "PROCEED TO PAY",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
                 }
             }
         }
@@ -465,6 +431,7 @@ private fun CheckoutQrStep(
     amount: Double,
     sessionSeed: Int,
     walletConfig: WalletConfig,
+    onCreateOrder: (String, Double, String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onObserveOrder: (String) -> Flow<PaymentOrder?>,
     onVerifyOrder: (String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onAttachUtr: (String, String, (Boolean, String?, String?) -> Unit) -> Unit,
@@ -476,18 +443,24 @@ private fun CheckoutQrStep(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    val orderFlow = remember(orderRef) { onObserveOrder(orderRef) }
-    val liveOrder by orderFlow.collectAsStateWithLifecycle(initialValue = null)
+    var orderSubmitted by remember(orderRef, sessionSeed) { mutableStateOf(false) }
+    var submittedOrder by remember(orderRef, sessionSeed) { mutableStateOf<PaymentOrder?>(null) }
+
+    val orderFlow = remember(orderRef, orderSubmitted) {
+        if (orderSubmitted) onObserveOrder(orderRef) else flowOf(null)
+    }
+    val observedOrder by orderFlow.collectAsStateWithLifecycle(initialValue = null)
+    val liveOrder = observedOrder ?: submittedOrder
 
     var secondsRemaining by remember(orderRef, sessionSeed) { mutableIntStateOf(300) }
     var verifying by remember { mutableStateOf(false) }
-    var banner by remember(orderRef) { mutableStateOf<CheckoutBannerMessage?>(null) }
+    var banner by remember(orderRef, sessionSeed) { mutableStateOf<CheckoutBannerMessage?>(null) }
 
-    var showUtrEditor by remember(orderRef) { mutableStateOf(false) }
-    var utrText by remember(orderRef) { mutableStateOf("") }
+    var showUtrEditor by remember(orderRef, sessionSeed) { mutableStateOf(false) }
+    var utrText by remember(orderRef, sessionSeed) { mutableStateOf("") }
     var savingUtr by remember { mutableStateOf(false) }
 
-    val orderStatus = liveOrder?.status ?: "PENDING"
+    val orderStatus = liveOrder?.status ?: "READY"
     val isApproved = orderStatus == "APPROVED" || orderStatus == "VERIFIED"
     val isRejected = orderStatus == "REJECTED" || orderStatus == "FAILED"
 
@@ -539,17 +512,74 @@ private fun CheckoutQrStep(
         }
     }
 
-    // Auto-hide transient pending banner after 3.5s matching video UX
+    // Auto-hide transient pending banner after 4s
     LaunchedEffect(banner) {
         if (banner?.tone == CheckoutBannerTone.PENDING) {
-            delay(3500L)
+            delay(4000L)
             if (banner?.tone == CheckoutBannerTone.PENDING) {
                 banner = null
             }
         }
     }
 
+    val upiLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val rawResponse = result.data?.getStringExtra("response")
+        val parsed = SpiderPaymentQrUtil.parseUpiActivityResponse(rawResponse)
+        val isSuccess = result.resultCode == Activity.RESULT_OK &&
+            parsed.status == "SUCCESS" &&
+            parsed.bestReference.trim().length >= 6
+
+        when {
+            isSuccess -> {
+                val ref = parsed.bestReference.trim()
+                utrText = ref
+                verifying = true
+                onCreateOrder(orderRef, amount, ref) { ok, created, err ->
+                    verifying = false
+                    if (ok) {
+                        orderSubmitted = true
+                        submittedOrder = created
+                        banner = CheckoutBannerMessage(
+                            tone = CheckoutBannerTone.PENDING,
+                            message = "Payment reference ($ref) submitted. Awaiting server verification."
+                        )
+                    } else {
+                        banner = CheckoutBannerMessage(
+                            tone = CheckoutBannerTone.ERROR,
+                            message = err ?: "Unable to submit payment reference."
+                        )
+                    }
+                }
+            }
+            parsed.status == "SUBMITTED" -> {
+                showUtrEditor = true
+                if (parsed.bestReference.isNotBlank()) {
+                    utrText = parsed.bestReference.trim()
+                }
+                banner = CheckoutBannerMessage(
+                    tone = CheckoutBannerTone.PENDING,
+                    message = "UPI transfer is pending in your bank app. Enter your UTR above once completed."
+                )
+            }
+            else -> {
+                banner = CheckoutBannerMessage(
+                    tone = CheckoutBannerTone.ERROR,
+                    message = "Payment cancelled or did not complete. Nothing was submitted."
+                )
+            }
+        }
+    }
+
     fun launchUpiApp(appName: String) {
+        if (secondsRemaining <= 0) {
+            banner = CheckoutBannerMessage(
+                tone = CheckoutBannerTone.ERROR,
+                message = "QR session expired. Tap Refresh QR to generate a new checkout session."
+            )
+            return
+        }
         val uri = upiUri
         if (uri == null) {
             banner = CheckoutBannerMessage(
@@ -560,7 +590,7 @@ private fun CheckoutQrStep(
         }
         val intent = Intent(Intent.ACTION_VIEW, uri.toUri())
         val chooser = Intent.createChooser(intent, "Pay ₹$formattedAmount via $appName")
-        val launched = runCatching { context.startActivity(chooser) }.isSuccess
+        val launched = runCatching { upiLauncher.launch(chooser) }.isSuccess
         if (!launched) {
             banner = CheckoutBannerMessage(
                 tone = CheckoutBannerTone.ERROR,
@@ -979,7 +1009,7 @@ private fun CheckoutQrStep(
                                 }
                             }
                         }
-                        else -> {
+                        orderSubmitted -> {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = PayBlueTint,
@@ -997,7 +1027,34 @@ private fun CheckoutQrStep(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Waiting for payment detection...",
+                                        text = "Waiting for payment confirmation...",
+                                        color = PayBlueText,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = PayBlueTint,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.QrCode2,
+                                        contentDescription = null,
+                                        tint = PayBlueText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "QR Ready — Scan & Pay with any UPI App",
                                         color = PayBlueText,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium
@@ -1007,14 +1064,18 @@ private fun CheckoutQrStep(
                         }
                     }
 
-                    // Optional UTR Attachment (hidden cleanly until tapped so card matches video)
+                    // UTR Submission / Attachment (nothing hits Admin queue until payment/UTR is submitted)
                     if (!isApproved && !isRejected) {
                         TextButton(
                             onClick = { showUtrEditor = !showUtrEditor },
                             modifier = Modifier.testTag("toggle_utr_input")
                         ) {
                             Text(
-                                text = if (showUtrEditor) "Hide UTR Field" else "Already paid? Attach 12-digit UTR (Optional)",
+                                text = when {
+                                    showUtrEditor -> "Hide UTR Field"
+                                    orderSubmitted -> "Update 12-digit UTR / Ref ID"
+                                    else -> "Already paid? Attach Bank UTR / Ref ID"
+                                },
                                 color = PayBlueText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1031,7 +1092,7 @@ private fun CheckoutQrStep(
                                 OutlinedTextField(
                                     value = utrText,
                                     onValueChange = { utrText = it },
-                                    label = { Text("Enter Bank UTR / Ref ID", color = PayInkSecondary) },
+                                    label = { Text("Enter Bank UTR / UPI Ref ID (min 6 chars)", color = PayInkSecondary) },
                                     singleLine = true,
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = PayBlue,
@@ -1043,29 +1104,54 @@ private fun CheckoutQrStep(
                                 )
                                 OutlinedButton(
                                     onClick = {
+                                        val cleanUtr = utrText.trim()
                                         savingUtr = true
-                                        onAttachUtr(orderRef, utrText) { ok, _, err ->
-                                            savingUtr = false
-                                            banner = if (ok) {
-                                                showUtrEditor = false
-                                                CheckoutBannerMessage(
-                                                    tone = CheckoutBannerTone.PENDING,
-                                                    message = "UTR attached to $orderRef. Tap Verify Payment once confirmed."
-                                                )
-                                            } else {
-                                                CheckoutBannerMessage(
-                                                    tone = CheckoutBannerTone.ERROR,
-                                                    message = err ?: "Unable to save UTR."
-                                                )
+                                        if (!orderSubmitted) {
+                                            onCreateOrder(orderRef, amount, cleanUtr) { ok, created, err ->
+                                                savingUtr = false
+                                                if (ok) {
+                                                    orderSubmitted = true
+                                                    submittedOrder = created
+                                                    showUtrEditor = false
+                                                    banner = CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.PENDING,
+                                                        message = "Payment reference ($cleanUtr) submitted for verification."
+                                                    )
+                                                } else {
+                                                    banner = CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.ERROR,
+                                                        message = err ?: "Unable to submit payment UTR."
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            onAttachUtr(orderRef, cleanUtr) { ok, _, err ->
+                                                savingUtr = false
+                                                banner = if (ok) {
+                                                    showUtrEditor = false
+                                                    CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.PENDING,
+                                                        message = "UTR updated on $orderRef. Tap Verify Payment to check status."
+                                                    )
+                                                } else {
+                                                    CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.ERROR,
+                                                        message = err ?: "Unable to update UTR."
+                                                    )
+                                                }
                                             }
                                         }
                                     },
-                                    enabled = !savingUtr && utrText.trim().length >= 4,
+                                    enabled = !savingUtr && utrText.trim().length >= 6,
                                     border = BorderStroke(1.dp, PayBlue),
                                     modifier = Modifier.fillMaxWidth().testTag("save_utr_button")
                                 ) {
                                     Text(
-                                        text = if (savingUtr) "Saving UTR..." else "Save UTR to Order",
+                                        text = when {
+                                            savingUtr -> "Submitting UTR..."
+                                            orderSubmitted -> "Update UTR on Order"
+                                            else -> "Submit Payment UTR"
+                                        },
                                         color = PayBlue,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
@@ -1117,36 +1203,69 @@ private fun CheckoutQrStep(
                 } else {
                     Button(
                         onClick = {
-                            verifying = true
-                            banner = null
-                            onVerifyOrder(orderRef) { ok, serverOrder, err ->
-                                verifying = false
-                                if (!ok) {
-                                    banner = CheckoutBannerMessage(
-                                        tone = CheckoutBannerTone.ERROR,
-                                        message = err ?: "Could not check payment status on server."
-                                    )
-                                } else {
-                                    when (serverOrder?.status) {
-                                        "APPROVED", "VERIFIED" -> {
-                                            banner = CheckoutBannerMessage(
-                                                tone = CheckoutBannerTone.SUCCESS,
-                                                message = "Payment verified! +${serverOrder.coinAmount.toInt()} Coins credited."
-                                            )
-                                        }
-                                        "REJECTED", "FAILED" -> {
+                            val cleanUtr = utrText.trim()
+                            when {
+                                orderSubmitted -> {
+                                    verifying = true
+                                    banner = null
+                                    onVerifyOrder(orderRef) { ok, serverOrder, err ->
+                                        verifying = false
+                                        if (!ok) {
                                             banner = CheckoutBannerMessage(
                                                 tone = CheckoutBannerTone.ERROR,
-                                                message = "Payment rejected or unmatched. Contact support if debited."
+                                                message = err ?: "Could not check payment status on server."
                                             )
+                                        } else {
+                                            when (serverOrder?.status) {
+                                                "APPROVED", "VERIFIED" -> {
+                                                    banner = CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.SUCCESS,
+                                                        message = "Payment verified! +${serverOrder.coinAmount.toInt()} Coins credited."
+                                                    )
+                                                }
+                                                "REJECTED", "FAILED" -> {
+                                                    banner = CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.ERROR,
+                                                        message = "Payment rejected or unmatched. Contact support if debited."
+                                                    )
+                                                }
+                                                else -> {
+                                                    banner = CheckoutBannerMessage(
+                                                        tone = CheckoutBannerTone.PENDING,
+                                                        message = "Transaction is pending verification. Please wait."
+                                                    )
+                                                }
+                                            }
                                         }
-                                        else -> {
+                                    }
+                                }
+                                cleanUtr.length >= 6 -> {
+                                    verifying = true
+                                    banner = null
+                                    onCreateOrder(orderRef, amount, cleanUtr) { ok, created, err ->
+                                        verifying = false
+                                        if (ok) {
+                                            orderSubmitted = true
+                                            submittedOrder = created
+                                            showUtrEditor = false
                                             banner = CheckoutBannerMessage(
                                                 tone = CheckoutBannerTone.PENDING,
-                                                message = "Transaction is pending verification. Please wait."
+                                                message = "Payment reference ($cleanUtr) submitted. Awaiting verification."
+                                            )
+                                        } else {
+                                            banner = CheckoutBannerMessage(
+                                                tone = CheckoutBannerTone.ERROR,
+                                                message = err ?: "Unable to submit payment reference."
                                             )
                                         }
                                     }
+                                }
+                                else -> {
+                                    showUtrEditor = true
+                                    banner = CheckoutBannerMessage(
+                                        tone = CheckoutBannerTone.PENDING,
+                                        message = "No payment detected yet. If you completed the UPI transfer, enter your Bank UTR / Ref ID above and tap Verify Payment."
+                                    )
                                 }
                             }
                         },

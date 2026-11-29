@@ -99,7 +99,7 @@ fun WalletScreen(
     transactionsState: UiState<List<WalletTransaction>>,
     paymentOrders: List<PaymentOrder>,
     payoutRequests: List<PayoutRequest>,
-    onCreateDepositOrder: (String, Double, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
+    onCreateDepositOrder: (String, Double, String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onObserveDepositOrder: (String) -> Flow<PaymentOrder?>,
     onVerifyDepositOrder: (String, (Boolean, PaymentOrder?, String?) -> Unit) -> Unit,
     onAttachUtr: (String, String, (Boolean, String?, String?) -> Unit) -> Unit,
